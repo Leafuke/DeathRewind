@@ -1,6 +1,6 @@
 package com.leafuke.deathrewind;
 
-import com.leafuke.deathrewind.runtime.DeathRewindRuntime;
+import com.leafuke.deathrewind.runtime.DeathRewindEvents;
 import net.fabricmc.api.ModInitializer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,6 +11,6 @@ public final class DeathRewind implements ModInitializer {
 
     @Override
     public void onInitialize() {
-        DeathRewindRuntime.register();
+        DeathRewindEvents.register();
     }
 }

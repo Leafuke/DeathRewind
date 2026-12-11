@@ -2,6 +2,7 @@ package com.leafuke.deathrewind.client;
 
 import com.leafuke.deathrewind.DeathRewind;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.DeathScreen;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -12,8 +13,8 @@ public final class DeathRewindClient {
     private DeathRewindClient() {
     }
 
-    public static void initialize() {
-        DeathScreenController.initialize();
+    static boolean isCurrentScreen(Minecraft client, DeathScreen screen) {
+        return client.screen == screen;
     }
 
     @SubscribeEvent

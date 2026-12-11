@@ -1,16 +1,16 @@
 package com.leafuke.deathrewind.command;
 
 import com.leafuke.deathrewind.runtime.DeathRewindRuntime;
-import com.mojang.authlib.GameProfile;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
-import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.MutableComponent;
 
 public final class DeathRewindCommand {
     private DeathRewindCommand() {
@@ -22,9 +22,9 @@ public final class DeathRewindCommand {
                 .then(Commands.literal("status")
                         .executes(DeathRewindCommand::executeStatus))
                 .then(Commands.literal("pause")
-                        .executes(DeathRewindCommand::executePause))
+                        .executes(context -> setManualPause(context.getSource(), true)))
                 .then(Commands.literal("resume")
-                        .executes(DeathRewindCommand::executeResume))
+                        .executes(context -> setManualPause(context.getSource(), false)))
                 .then(Commands.literal("interval")
                         .then(Commands.argument("minutes", IntegerArgumentType.integer(1, 1440))
                                 .executes(DeathRewindCommand::executeInterval))));
@@ -32,92 +32,73 @@ public final class DeathRewindCommand {
 
     private static int executeStatus(CommandContext<CommandSourceStack> context) {
         var source = context.getSource();
-        var status = DeathRewindRuntime.getSessionStatus();
-
-        if (status == null) {
-            source.sendFailure(Component.translatable("deathrewind.command.status.disabled"));
-            return 0;
+        var session = DeathRewindRuntime.session(source.getServer());
+        if (session == null) {
+            return noSession(source);
         }
 
-        source.sendSuccess(() -> Component.translatable(
-                "deathrewind.command.status.info",
-                status.enabled() ? Component.translatable("deathrewind.command.status.enabled_state")
-                        : Component.translatable("deathrewind.command.status.paused_state"),
-                status.intervalMinutes(),
-                status.elapsedMinutes(),
-                status.remainingMinutes()), false);
+        source.sendSuccess(session::statusMessage, false);
         return 1;
     }
 
-    private static int executePause(CommandContext<CommandSourceStack> context) {
-        var source = context.getSource();
-        if (!DeathRewindRuntime.hasIntegratedSession()) {
-            source.sendFailure(Component.translatable("deathrewind.command.no_session"));
+    private static int setManualPause(CommandSourceStack source, boolean paused) {
+        var session = DeathRewindRuntime.session(source.getServer());
+        if (session == null) {
+            return noSession(source);
+        }
+
+        boolean changed = paused ? session.pause() : session.resume();
+        if (!changed) {
+            source.sendFailure(Component.translatable(paused
+                    ? "deathrewind.command.pause.already_paused" : "deathrewind.command.resume.already_running"));
             return 0;
         }
 
-        if (DeathRewindRuntime.pauseCheckpoints()) {
-            source.sendSuccess(() -> Component.translatable("deathrewind.command.pause.success")
-                    .withStyle(ChatFormatting.YELLOW), true);
-            return 1;
-        } else {
-            source.sendFailure(Component.translatable("deathrewind.command.pause.already_paused"));
-            return 0;
-        }
-    }
-
-    private static int executeResume(CommandContext<CommandSourceStack> context) {
-        var source = context.getSource();
-        if (!DeathRewindRuntime.hasIntegratedSession()) {
-            source.sendFailure(Component.translatable("deathrewind.command.no_session"));
-            return 0;
-        }
-
-        if (DeathRewindRuntime.resumeCheckpoints()) {
-            source.sendSuccess(() -> Component.translatable("deathrewind.command.resume.success")
-                    .withStyle(ChatFormatting.GREEN), true);
-            return 1;
-        } else {
-            source.sendFailure(Component.translatable("deathrewind.command.resume.already_running"));
-            return 0;
-        }
+        source.sendSuccess(() -> Component.translatable(paused
+                        ? "deathrewind.command.pause.success" : "deathrewind.command.resume.success")
+                .append(" ").append(session.statusMessage()), true);
+        return 1;
     }
 
     private static int executeInterval(CommandContext<CommandSourceStack> context) {
         var source = context.getSource();
+        var session = DeathRewindRuntime.session(source.getServer());
+        if (session == null) {
+            return noSession(source);
+        }
+
         int minutes = IntegerArgumentType.getInteger(context, "minutes");
-
-        if (!DeathRewindRuntime.hasIntegratedSession()) {
-            source.sendFailure(Component.translatable("deathrewind.command.no_session"));
-            return 0;
-        }
-
-        if (DeathRewindRuntime.setInterval(minutes)) {
-            source.sendSuccess(() -> Component.translatable("deathrewind.command.interval.success", minutes)
-                    .withStyle(ChatFormatting.GREEN), true);
-            return 1;
-        } else {
-            source.sendFailure(Component.translatable("deathrewind.command.interval.failed"));
-            return 0;
-        }
+        session.setInterval(minutes);
+        source.sendSuccess(() -> Component.translatable("deathrewind.command.interval.success", minutes)
+                .append(" ").append(session.statusMessage()), true);
+        return 1;
     }
 
-    private static boolean canUseCommand(CommandSourceStack source) {
-        MinecraftServer server = source.getServer();
-        if (server == null) {
-            return false;
+    private static int noSession(CommandSourceStack source) {
+        source.sendFailure(Component.translatable("deathrewind.command.no_session"));
+        return 0;
+    }
+
+    public static boolean canUseCommand(CommandSourceStack source) {
+        var player = source.getPlayer();
+        return player == null || DeathRewindRuntime.isIntegratedOwner(source.getServer(), player.getUUID())
+                || source.hasPermission(2);
+    }
+
+    public static void appendWelcomeControls(MutableComponent message, boolean manuallyPaused) {
+        if (manuallyPaused) {
+            appendButton(message, "resume", "/dr resume", ChatFormatting.GREEN, false);
+        } else {
+            appendButton(message, "pause", "/dr pause", ChatFormatting.YELLOW, false);
         }
-        // Allow console
-        if (source.getPlayer() == null) {
-            return true;
-        }
-        // Allow singleplayer owner
-        ServerPlayer player = source.getPlayer();
-        GameProfile owner = server.getSingleplayerProfile();
-        if (owner != null && owner.getId().equals(player.getGameProfile().getId())) {
-            return true;
-        }
-        // Allow ops level 2 or higher
-        return source.hasPermission(2);
+        appendButton(message, "config", "/dr interval ", ChatFormatting.AQUA, true);
+    }
+
+    private static void appendButton(MutableComponent message, String action, String command, ChatFormatting color,
+                                     boolean suggest) {
+        String key = "deathrewind.message.welcome.button." + action;
+        message.append(" ").append(Component.translatable(key).withStyle(style -> style.withColor(color)
+                .withClickEvent(new ClickEvent(suggest ? ClickEvent.Action.SUGGEST_COMMAND : ClickEvent.Action.RUN_COMMAND, command))
+                .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.translatable(key + ".hover")))));
     }
 }
